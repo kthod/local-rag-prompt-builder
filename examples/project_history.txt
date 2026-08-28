@@ -1,0 +1,11 @@
+Project Northstar began as an internal reporting tool in January 2023. Its aim
+was to combine weekly operational metrics into one searchable dashboard.
+
+By October, the pilot had met its technical goals, but the finance review found
+that ongoing licensing and data-cleaning costs would exceed the approved annual
+budget. The steering committee cancelled the project on November 14, primarily
+because the operating budget was not renewed. The prototype was archived, and
+the team documented its data-quality lessons for future projects.
+
+The cancellation was not caused by a security incident. A separate security
+review found two low-risk issues, both of which had already been remediated.
