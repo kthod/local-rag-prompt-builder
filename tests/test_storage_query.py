@@ -82,6 +82,28 @@ def test_empty_collection_returns_without_querying() -> None:
     assert collection.query_calls == []
 
 
+def test_query_can_filter_by_source_filename() -> None:
+    collection = QueryCollection(
+        response={
+            "ids": [["funding-id"]],
+            "documents": [["Budget was withdrawn."]],
+            "metadatas": [[metadata("report.txt", 2)]],
+            "distances": [[0.12]],
+        },
+        count=2,
+    )
+
+    make_store(collection).query(
+        [0.25, 0.75],
+        top_k=5,
+        source_filename="report.txt",
+    )
+
+    assert collection.query_calls[0]["where"] == {
+        "source_filename": "report.txt"
+    }
+
+
 @pytest.mark.parametrize(
     ("embedding", "top_k"),
     [([], 5), ([1.0], 0), ([1.0], -1)],

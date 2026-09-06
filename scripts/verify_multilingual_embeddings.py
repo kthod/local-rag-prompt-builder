@@ -2,7 +2,7 @@
 
 import math
 
-from rag_prompt_builder.embeddings import MultilingualSentenceTransformerEmbedder
+from rag_prompt_builder.embeddings import BgeM3Embedder
 
 
 def cosine_similarity(left: list[float], right: list[float]) -> float:
@@ -20,7 +20,7 @@ def main() -> None:
         "Why was the project cancelled?",
     ]
 
-    embedder = MultilingualSentenceTransformerEmbedder()
+    embedder = BgeM3Embedder()
     vectors = embedder.embed(texts)
     dimensions = {len(vector) for vector in vectors}
 

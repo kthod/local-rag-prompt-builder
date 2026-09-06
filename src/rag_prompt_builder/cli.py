@@ -3,9 +3,11 @@
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable, Sequence
 from pathlib import Path
+import sys
 
 from rag_prompt_builder.config import AppConfig
-from rag_prompt_builder.embeddings import MultilingualSentenceTransformerEmbedder
+from rag_prompt_builder.embeddings import BgeM3Embedder
+from rag_prompt_builder.loading import PdfExtractionError
 from rag_prompt_builder.pipeline import RagPipeline
 from rag_prompt_builder.storage import ChromaStore
 
@@ -21,14 +23,32 @@ def build_parser() -> ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    index_parser = commands.add_parser("index", help="Index one UTF-8 text file.")
-    index_parser.add_argument("path", type=Path)
+    index_help = "Index one UTF-8 text or searchable PDF file."
+    index_parser = commands.add_parser(
+        "index",
+        help=index_help,
+        description=index_help,
+    )
+    index_parser.add_argument(
+        "path",
+        type=Path,
+        help="Path to the text or PDF source file.",
+    )
 
     commands.add_parser("status", help="Show the number of indexed chunks.")
 
     ask_parser = commands.add_parser("ask", help="Build a prompt for one question.")
     ask_parser.add_argument("question")
     ask_parser.add_argument("-o", "--output", type=Path)
+    ask_parser.add_argument(
+        "--source",
+        help="Restrict retrieval to one indexed source filename.",
+    )
+    ask_parser.add_argument(
+        "--show-retrieval",
+        action="store_true",
+        help="Print selected source chunks and vector distances to stderr.",
+    )
 
     return parser
 
@@ -36,7 +56,7 @@ def build_parser() -> ArgumentParser:
 def create_default_pipeline() -> RagPipeline:
     """Construct the real local components used by command-line runs."""
     config = AppConfig()
-    embedder = MultilingualSentenceTransformerEmbedder()
+    embedder = BgeM3Embedder()
     store = ChromaStore(
         config.database_path,
         config.collection_name,
@@ -56,7 +76,24 @@ def run_command(args: Namespace, pipeline: RagPipeline) -> None:
         print(f"Indexed chunks: {chunk_count}")
 
     elif args.command == "ask":
-        prompt = pipeline.build_prompt_for_question(args.question)
+        if args.show_retrieval:
+            prompt, passages = pipeline.build_prompt_with_passages(
+                args.question,
+                args.source,
+            )
+            print("Selected passages:", file=sys.stderr)
+            for rank, passage in enumerate(passages, start=1):
+                print(
+                    f"{rank}. {passage.source_filename} "
+                    f"chunk={passage.chunk_number} "
+                    f"vector_distance={passage.distance:.4f}",
+                    file=sys.stderr,
+                )
+        else:
+            prompt = pipeline.build_prompt_for_question(
+                args.question,
+                args.source,
+            )
         print(prompt)
 
         if args.output is not None:
@@ -72,5 +109,10 @@ def main(
     pipeline_factory: PipelineFactory = create_default_pipeline,
 ) -> None:
     """Parse arguments, build the local pipeline, and execute one command."""
-    args = build_parser().parse_args(argv)
-    run_command(args, pipeline_factory())
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        run_command(args, pipeline_factory())
+    except PdfExtractionError as error:
+        parser.error(str(error))

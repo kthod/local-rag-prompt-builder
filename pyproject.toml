@@ -9,6 +9,7 @@ description = "A guided, local RAG prompt-builder workshop"
 requires-python = ">=3.11"
 dependencies = [
     "chromadb==1.5.9",
+    "pypdf>=5,<7",
     "sentence-transformers==6.0.0",
 ]
 
@@ -23,6 +24,9 @@ rag-prompt-builder = "rag_prompt_builder.cli:main"
 [tool.pytest.ini_options]
 addopts = "-q"
 testpaths = ["tests"]
+markers = [
+    "model_eval: runs the real multilingual embedding model and Chroma retrieval",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

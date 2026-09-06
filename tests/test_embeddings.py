@@ -7,7 +7,8 @@ import pytest
 from rag_prompt_builder.embeddings import (
     ChromaDefaultEmbedder,
     Embedder,
-    MultilingualSentenceTransformerEmbedder,
+    BgeM3Embedder,
+    TokenBoundaryProvider,
 )
 
 
@@ -23,6 +24,7 @@ class FakeEmbeddingFunction:
 class FakeSentenceTransformer:
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], bool, bool, bool]] = []
+        self.tokenizer = FakeTokenizer()
 
     def encode(
         self,
@@ -41,6 +43,22 @@ class FakeSentenceTransformer:
             )
         )
         return [(float(len(text)), 2.5) for text in sentences]
+
+
+class FakeTokenizer:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def __call__(self, text: str, **kwargs: object) -> dict[str, object]:
+        self.calls.append(text)
+        offsets = []
+        cursor = 0
+        for token in text.split():
+            start = text.index(token, cursor)
+            end = start + len(token)
+            offsets.append((start, end))
+            cursor = end
+        return {"offset_mapping": offsets}
 
 
 def test_adapter_satisfies_protocol_and_identifies_model() -> None:
@@ -96,17 +114,17 @@ def test_rejects_inconsistent_or_empty_vectors(output: list[list[float]]) -> Non
 
 
 def test_multilingual_adapter_identifies_its_embedding_space() -> None:
-    embedder = MultilingualSentenceTransformerEmbedder(FakeSentenceTransformer())
+    embedder = BgeM3Embedder(FakeSentenceTransformer())
 
     assert isinstance(embedder, Embedder)
-    assert embedder.model_id == (
-        "sentence-transformers:paraphrase-multilingual-MiniLM-L12-v2:normalized"
-    )
+    assert isinstance(embedder, TokenBoundaryProvider)
+    assert embedder.max_input_tokens == 8_192
+    assert embedder.model_id == "sentence-transformers:BAAI/bge-m3:dense:normalized"
 
 
 def test_multilingual_adapter_preserves_greek_and_normalizes_vectors() -> None:
     fake = FakeSentenceTransformer()
-    embedder = MultilingualSentenceTransformerEmbedder(fake)
+    embedder = BgeM3Embedder(fake)
 
     vectors = embedder.embed(["Γιατί ακυρώθηκε;", "Το έργο σταμάτησε."])
 
@@ -124,5 +142,15 @@ def test_multilingual_adapter_preserves_greek_and_normalizes_vectors() -> None:
 def test_empty_multilingual_batch_does_not_load_or_call_model() -> None:
     fake = FakeSentenceTransformer()
 
-    assert MultilingualSentenceTransformerEmbedder(fake).embed([]) == []
+    assert BgeM3Embedder(fake).embed([]) == []
     assert fake.calls == []
+
+
+def test_multilingual_adapter_exposes_untruncated_token_offsets() -> None:
+    fake = FakeSentenceTransformer()
+    embedder = BgeM3Embedder(fake)
+
+    offsets = embedder.token_offsets("Alpha βήτα gamma")
+
+    assert offsets == [(0, 5), (6, 10), (11, 16)]
+    assert fake.tokenizer.calls == ["Alpha βήτα gamma"]

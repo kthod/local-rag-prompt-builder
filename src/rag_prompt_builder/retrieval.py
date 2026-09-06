@@ -10,6 +10,7 @@ def retrieve_passages(
     embedder: Embedder,
     store: ChromaStore,
     top_k: int,
+    source_filename: str | None = None,
 ) -> list[RetrievedPassage]:
     """Embed one question and retrieve its closest stored passages."""
     if not question.strip():
@@ -18,4 +19,4 @@ def retrieve_passages(
         raise ValueError("top_k must be greater than zero")
 
     question_vector = embedder.embed([question])[0]
-    return store.query(question_vector, top_k)
+    return store.query(question_vector, top_k, source_filename)

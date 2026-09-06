@@ -167,10 +167,14 @@ class ChromaStore:
         self,
         query_embedding: Sequence[float],
         top_k: int,
+        source_filename: str | None = None,
     ) -> list[RetrievedPassage]:
         """Return the closest passages for one precomputed query vector."""
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero")
+
+        if source_filename is not None and not source_filename.strip():
+            raise ValueError("source_filename must not be blank")
 
         plain_vector = [
             float(value)
@@ -187,15 +191,22 @@ class ChromaStore:
 
         n_results = min(top_k, stored_count)
 
-        result = self._collection.query(
-            query_embeddings=[plain_vector],
-            n_results=n_results,
-            include=[
+        query_arguments: dict[str, Any] = {
+            "query_embeddings": [plain_vector],
+            "n_results": n_results,
+            "include": [
                 "documents",
                 "metadatas",
                 "distances",
             ],
-        )
+        }
+
+        if source_filename is not None:
+            query_arguments["where"] = {
+                "source_filename": source_filename,
+            }
+
+        result = self._collection.query(**query_arguments)
 
         ids = result["ids"][0]
         documents = result["documents"][0]

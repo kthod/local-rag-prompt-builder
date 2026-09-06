@@ -2,7 +2,11 @@
 
 import pytest
 
-from rag_prompt_builder.chunking import find_preferred_end, normalize_line_endings
+from rag_prompt_builder.chunking import (
+    find_preferred_end,
+    find_preferred_start,
+    normalize_line_endings,
+)
 
 
 def test_normalizes_mixed_line_endings() -> None:
@@ -61,3 +65,54 @@ def test_respects_nonzero_start_offset() -> None:
 def test_rejects_invalid_ranges(start: int, hard_end: int) -> None:
     with pytest.raises(ValueError):
         find_preferred_end("abc", start, hard_end)
+
+
+def test_next_chunk_prefers_paragraph_start_near_overlap_target() -> None:
+    text = "First paragraph continues here.\n\nSecond paragraph starts here."
+    second_paragraph = text.index("Second")
+    previous_end = len(text)
+    overlap = previous_end - (second_paragraph + 4)
+
+    assert find_preferred_start(text, 0, previous_end, overlap) == second_paragraph
+
+
+def test_next_chunk_prefers_sentence_start_near_overlap_target() -> None:
+    text = "First sentence ends. Second sentence contains useful evidence. Tail."
+    second_sentence = text.index("Second")
+    target = text.index("contains")
+    previous_end = len(text)
+
+    assert find_preferred_start(
+        text,
+        0,
+        previous_end,
+        previous_end - target,
+    ) == second_sentence
+
+
+def test_next_chunk_falls_back_to_complete_word() -> None:
+    text = "alpha beta gamma delta epsilon"
+    previous_end = len(text)
+    target = text.index("gamma") + 2
+
+    assert find_preferred_start(
+        text,
+        0,
+        previous_end,
+        previous_end - target,
+    ) == text.index("gamma")
+
+
+def test_start_alignment_bounds_extra_overlap() -> None:
+    text = "first words. " + "middle words " * 20 + "final words."
+    previous_end = len(text)
+    overlap = 40
+
+    next_start = find_preferred_start(text, 0, previous_end, overlap)
+    actual_overlap = previous_end - next_start
+
+    assert overlap // 2 <= actual_overlap <= overlap + overlap // 2
+
+
+def test_zero_overlap_starts_at_previous_end() -> None:
+    assert find_preferred_start("abcdef", 0, 4, 0) == 4

@@ -1,10 +1,15 @@
 """Focused tests for complete overlapping chunk production."""
 
 from pathlib import Path
+import re
 
 import pytest
 
 from rag_prompt_builder.chunking import chunk_text
+
+
+def whitespace_token_offsets(text: str) -> list[tuple[int, int]]:
+    return [match.span() for match in re.finditer(r"\S+", text)]
 
 
 def test_uses_hard_boundaries_with_exact_overlap(tmp_path: Path) -> None:
@@ -52,3 +57,52 @@ def test_short_boundary_never_stalls_or_creates_empty_chunks(tmp_path: Path) -> 
         for current, following in zip(chunks, chunks[1:])
     )
     assert chunks[-1].end_char == len("A\n\nB\n\nC\n\nD")
+
+
+def test_token_aware_chunks_never_exceed_model_limit(tmp_path: Path) -> None:
+    text = " ".join(f"word{number}" for number in range(30))
+
+    chunks = chunk_text(
+        text,
+        tmp_path / "tokens.txt",
+        chunk_size=1_000,
+        overlap=100,
+        max_tokens=8,
+        token_overlap=2,
+        token_offsets=whitespace_token_offsets,
+    )
+
+    assert len(chunks) > 1
+    assert all(len(whitespace_token_offsets(chunk.text)) <= 8 for chunk in chunks)
+    assert chunks[0].start_char == 0
+    assert chunks[-1].end_char == len(text)
+
+    for current, following in zip(chunks, chunks[1:]):
+        overlap_text = text[following.start_char : current.end_char]
+        assert 1 <= len(whitespace_token_offsets(overlap_text)) <= 4
+
+
+def test_pdf_page_markers_are_hard_chunk_boundaries(tmp_path: Path) -> None:
+    page_two_marker = "--- PDF PAGE 2 ---"
+    text = (
+        "--- PDF PAGE 1 ---\n\nFirst page content.\n\n"
+        f"{page_two_marker}\n\nSecond page content."
+    )
+
+    chunks = chunk_text(text, tmp_path / "manual.pdf", 1_000, 100)
+
+    assert len(chunks) == 2
+    assert page_two_marker not in chunks[0].text
+    assert chunks[1].text.startswith(page_two_marker)
+    assert chunks[0].end_char == chunks[1].start_char
+
+
+def test_token_chunking_requires_complete_settings() -> None:
+    with pytest.raises(ValueError, match="must be supplied together"):
+        chunk_text(
+            "some text",
+            "source.txt",
+            100,
+            10,
+            max_tokens=20,
+        )

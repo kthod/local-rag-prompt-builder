@@ -1,7 +1,7 @@
 """Provider-neutral embedding contract and local Chroma adapter."""
 
 from collections.abc import Callable, Sequence
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
@@ -38,13 +38,29 @@ class Embedder(Protocol):
         ...
 
 
+@runtime_checkable
+class TokenBoundaryProvider(Protocol):
+    """Expose the tokenizer boundaries needed for safe chunking."""
+
+    @property
+    def max_input_tokens(self) -> int:
+        """Return the embedding model's maximum sequence length."""
+        ...
+
+    def token_offsets(self, text: str) -> list[tuple[int, int]]:
+        """Return source character offsets for every content token."""
+        ...
+
+
 class ChromaDefaultEmbedder:
     """Adapt Chroma's local ONNX MiniLM embedding function."""
 
     MODEL_ID = "chroma-default:all-MiniLM-L6-v2"
 
     def __init__(self, function: EmbeddingCallable | None = None) -> None:
-        self._function = function if function is not None else DefaultEmbeddingFunction()
+        self._function = (
+            function if function is not None else DefaultEmbeddingFunction()
+        )
 
     @property
     def model_id(self) -> str:
@@ -54,13 +70,12 @@ class ChromaDefaultEmbedder:
         return _embed_with(self._function, texts)
 
 
-class MultilingualSentenceTransformerEmbedder:
-    """Embed Greek, English, and 50+ languages with a local model."""
+class BgeM3Embedder:
+    """Embed multilingual documents with the local BGE-M3 dense model."""
 
-    MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-    MODEL_ID = (
-        "sentence-transformers:paraphrase-multilingual-MiniLM-L12-v2:normalized"
-    )
+    MODEL_NAME = "BAAI/bge-m3"
+    MODEL_ID = "sentence-transformers:BAAI/bge-m3:dense:normalized"
+    MAX_INPUT_TOKENS = 8_192
 
     def __init__(self, model: SentenceTransformerModel | None = None) -> None:
         # Loading is deliberately lazy: `status` needs the ID, not model weights.
@@ -70,13 +85,49 @@ class MultilingualSentenceTransformerEmbedder:
     def model_id(self) -> str:
         return self.MODEL_ID
 
-    def _encode(self, texts: list[str]) -> Sequence[Sequence[float]]:
+    @property
+    def max_input_tokens(self) -> int:
+        return self.MAX_INPUT_TOKENS
+
+    def _get_model(self) -> SentenceTransformerModel:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
             self._model = SentenceTransformer(self.MODEL_NAME)
 
-        return self._model.encode(
+        return self._model
+
+    def token_offsets(self, text: str) -> list[tuple[int, int]]:
+        """Tokenize without truncation so the chunker can enforce the limit."""
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
+
+        if not text:
+            return []
+
+        model = self._get_model()
+        tokenizer = getattr(model, "tokenizer", None)
+
+        if tokenizer is None:
+            raise TypeError("Sentence-transformer model does not expose a tokenizer")
+
+        encoded: Any = tokenizer(
+            text,
+            add_special_tokens=False,
+            return_offsets_mapping=True,
+            truncation=False,
+            verbose=False,
+        )
+        raw_offsets = encoded["offset_mapping"]
+
+        return [
+            (int(start), int(end))
+            for start, end in raw_offsets
+            if int(end) > int(start)
+        ]
+
+    def _encode(self, texts: list[str]) -> Sequence[Sequence[float]]:
+        return self._get_model().encode(
             texts,
             normalize_embeddings=True,
             convert_to_numpy=True,
